@@ -181,101 +181,120 @@ def question2():
 
 
 # ---------------- QUESTION 3: Store Results for New Polling Unit ----------------
+PARTIES = ["PDP", "DPP", "ACN", "PPA", "CDC", "JP", "ANPP", "LABOUR", "CPP"]
+
+
 @app.route("/question3", methods=["GET", "POST"])
 def question3():
-    conn = get_db()
-    cursor = conn.cursor(dictionary=True)
+    conn = None
+    cursor = None
+    lgas = []
+    wards = []
+    message = None
+    error = None
+
     try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
         lgas = get_delta_lgas(cursor)
 
-        # Fetch all parties dynamically from the party table (fallback to distinct parties)
-        cursor.execute("SELECT partyname FROM party ORDER BY partyname ASC")
-        party_rows = cursor.fetchall()
-        if party_rows:
-            parties = [p["partyname"].strip() for p in party_rows]
-        else:
-            cursor.execute(
-                "SELECT DISTINCT party_abbreviation FROM announced_pu_results ORDER BY party_abbreviation ASC"
-            )
-            parties = [p["party_abbreviation"].strip() for p in cursor.fetchall()]
+        cursor.execute(
+            """
+            SELECT ward_id, ward_name, lga_id
+            FROM ward
+            ORDER BY ward_name ASC
+            """
+        )
+        wards = cursor.fetchall()
 
         if request.method == "POST":
             lga_id = request.form.get("lga_id", type=int)
             ward_id = request.form.get("ward_id", type=int)
-            pu_number = request.form.get("polling_unit_number", "").strip()
-            pu_name = request.form.get("polling_unit_name", "").strip()
-            pu_desc = request.form.get("polling_unit_description", "").strip()
-            entered_by = request.form.get("entered_by_user", "Admin").strip() or "Admin"
+            polling_unit_name = (request.form.get("polling_unit_name") or "").strip()
+            polling_unit_number = (request.form.get("polling_unit_number") or "").strip()
+            entered_by_user = (request.form.get("entered_by_user") or "admin").strip()
+            user_ip = request.remote_addr or "127.0.0.1"
 
-            if not (lga_id and ward_id and pu_number and pu_name):
-                flash("Please select an LGA, Ward, and provide Polling Unit Number and Name.", "error")
-                return redirect(url_for("question3"))
+            if not lga_id or not ward_id or not polling_unit_name:
+                error = "Please select an LGA, a ward, and enter a polling unit name."
+            else:
+                cursor.execute("SELECT COALESCE(MAX(uniqueid), 0) + 1 AS next_id FROM polling_unit")
+                next_pu_id = int(cursor.fetchone()["next_id"])
 
-            # Get uniquewardid from ward table if available
-            cursor.execute(
-                "SELECT uniqueid FROM ward WHERE ward_id = %s AND lga_id = %s LIMIT 1",
-                (ward_id, lga_id),
-            )
-            ward_rec = cursor.fetchone()
-            uniquewardid = ward_rec["uniqueid"] if ward_rec else None
-
-            # Generate next polling_unit_id within the ward
-            cursor.execute(
-                "SELECT COALESCE(MAX(polling_unit_id), 0) + 1 AS next_id FROM polling_unit WHERE ward_id = %s",
-                (ward_id,),
-            )
-            next_pu_id = cursor.fetchone()["next_id"]
-
-            # 1. Insert new polling unit into polling_unit table
-            cursor.execute(
-                """
-                INSERT INTO polling_unit
-                (polling_unit_id, ward_id, lga_id, uniquewardid, polling_unit_number, polling_unit_name, polling_unit_description, entered_by_user, date_entered, user_ip_address)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    next_pu_id,
-                    ward_id,
-                    lga_id,
-                    uniquewardid,
-                    pu_number,
-                    pu_name,
-                    pu_desc,
-                    entered_by,
-                    datetime.now(),
-                    request.remote_addr or "127.0.0.1",
-                ),
-            )
-            new_uniqueid = cursor.lastrowid
-
-            # 2. Insert scores for ALL parties into announced_pu_results
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            ip_addr = request.remote_addr or "127.0.0.1"
-
-            for party in parties:
-                score_raw = request.form.get(f"score_{party}", "0").strip()
-                score = int(score_raw) if score_raw.isdigit() else 0
                 cursor.execute(
                     """
-                    INSERT INTO announced_pu_results
-                    (polling_unit_uniqueid, party_abbreviation, party_score, entered_by_user, date_entered, user_ip_address)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO polling_unit (
+                        uniqueid,
+                        polling_unit_id,
+                        ward_id,
+                        lga_id,
+                        polling_unit_number,
+                        polling_unit_name,
+                        entered_by_user,
+                        date_entered,
+                        user_ip_address
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), %s)
                     """,
-                    (str(new_uniqueid), party[:4], score, entered_by, now_str, ip_addr),
+                    (
+                        next_pu_id,
+                        str(next_pu_id),
+                        ward_id,
+                        lga_id,
+                        polling_unit_number or str(next_pu_id),
+                        polling_unit_name,
+                        entered_by_user or "admin",
+                        user_ip,
+                    ),
                 )
 
-            conn.commit()
-            flash(
-                f"Saved '{pu_name}' (Unique ID: {new_uniqueid}) with results for all {len(parties)} parties!",
-                "success",
-            )
-            return redirect(url_for("question3"))
+                inserted_scores = 0
+                for party in PARTIES:
+                    raw_score = (request.form.get(f"score_{party}") or "").strip()
+                    if raw_score != "":
+                        score = int(raw_score)
+                        cursor.execute(
+                            """
+                            INSERT INTO announced_pu_results (
+                                polling_unit_uniqueid,
+                                party_abbreviation,
+                                party_score,
+                                entered_by_user,
+                                date_entered,
+                                user_ip_address
+                            )
+                            VALUES (%s, %s, %s, %s, NOW(), %s)
+                            """,
+                            (
+                                str(next_pu_id),
+                                party,
+                                score,
+                                entered_by_user or "admin",
+                                user_ip,
+                            ),
+                        )
+                        inserted_scores += 1
+
+                conn.commit()
+                message = (
+                    f"Saved new polling unit '{polling_unit_name}' (ID: {next_pu_id}) "
+                    f"with {inserted_scores} party score(s)."
+                )
+    except Exception as exc:
+        if conn:
+            conn.rollback()
+        error = f"Could not process Question 3: {exc}"
     finally:
-        cursor.close()
-        conn.close()
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
-    return render_template("question3.html", lgas=lgas, parties=parties)
-
-
-if __name__ == "__main__":
-    app.run(debug=True)
+    return render_template(
+        "question3.html",
+        lgas=lgas,
+        wards=wards,
+        parties=PARTIES,
+        message=message,
+        error=error,
+    )
