@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+  <h1 class="text-xl font-bold text-slate-900">Question 1: Individual Polling Unit Results</h1>
+  <p class="text-sm text-slate-500 mt-1">Select an LGA, Ward, and Polling Unit in Delta State (State ID: 25).</p>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+    <div>
+      <label class="block text-sm font-medium text-slate-700 mb-1">1. Local Government (LGA)</label>
+      <select id="lgaSelect" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">
+        <option value="">-- Select LGA --</option>
+        {% for lga in lgas %}
+          <option value="{{ lga.lga_id }}">{{ lga.lga_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-sm font-medium text-slate-700 mb-1">2. Ward</label>
+      <select id="wardSelect" disabled class="w-full rounded-lg border border-slate-300 p-2.5 text-sm bg-slate-100">
+        <option value="">-- Select Ward --</option>
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-sm font-medium text-slate-700 mb-1">3. Polling Unit</label>
+      <select id="puSelect" disabled class="w-full rounded-lg border border-slate-300 p-2.5 text-sm bg-slate-100">
+        <option value="">-- Select Polling Unit --</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="resultsBox" class="mt-8 hidden">
+    <h2 id="puHeading" class="text-lg font-semibold mb-3"></h2>
+    <div id="resultsContent"></div>
+  </div>
+</div>
+
+<script>
+  const lgaSelect = document.getElementById("lgaSelect");
+  const wardSelect = document.getElementById("wardSelect");
+  const puSelect = document.getElementById("puSelect");
+  const resultsBox = document.getElementById("resultsBox");
+  const puHeading = document.getElementById("puHeading");
+  const resultsContent = document.getElementById("resultsContent");
+
+  lgaSelect.addEventListener("change", async () => {
+    wardSelect.innerHTML = '<option value="">-- Select Ward --</option>';
+    puSelect.innerHTML = '<option value="">-- Select Polling Unit --</option>';
+    wardSelect.disabled = true;
+    puSelect.disabled = true;
+    wardSelect.classList.add("bg-slate-100");
+    puSelect.classList.add("bg-slate-100");
+    resultsBox.classList.add("hidden");
+
+    if (!lgaSelect.value) return;
+    const res = await fetch(`/api/wards?lga_id=${lgaSelect.value}`);
+    const wards = await res.json();
+    wards.forEach(w => {
+      wardSelect.add(new Option(w.ward_name, w.ward_id));
+    });
+    wardSelect.disabled = false;
+    wardSelect.classList.remove("bg-slate-100");
+  });
+
+  wardSelect.addEventListener("change", async () => {
+    puSelect.innerHTML = '<option value="">-- Select Polling Unit --</option>';
+    puSelect.disabled = true;
+    puSelect.classList.add("bg-slate-100");
+    resultsBox.classList.add("hidden");
+
+    if (!wardSelect.value) return;
+    const res = await fetch(`/api/polling-units?lga_id=${lgaSelect.value}&ward_id=${wardSelect.value}`);
+    const pus = await res.json();
+    pus.forEach(p => {
+      const label = `${p.polling_unit_number || ""} - ${p.polling_unit_name || "PU #" + p.uniqueid}`;
+      puSelect.add(new Option(label, p.uniqueid));
+    });
+    puSelect.disabled = false;
+    puSelect.classList.remove("bg-slate-100");
+  });
+
+  puSelect.addEventListener("change", async () => {
+    if (!puSelect.value) {
+      resultsBox.classList.add("hidden");
+      return;
+    }
+    puHeading.textContent = `${puSelect.options[puSelect.selectedIndex].text} (Unique ID: ${puSelect.value})`;
+    resultsBox.classList.remove("hidden");
+
+    const res = await fetch(`/api/pu-results?uniqueid=${puSelect.value}`);
+    const data = await res.json();
+
+    if (!data.results.length) {
+      resultsContent.innerHTML = '<p class="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">No results recorded for this polling unit.</p>';
+      return;
+    }
+
+    const rows = data.results.map(r => `
+      <tr class="border-b">
+        <td class="py-2 px-4 font-medium">${r.party_abbreviation}</td>
+        <td class="py-2 px-4 text-right font-mono">${Number(r.party_score).toLocaleString()}</td>
+      </tr>`).join("");
+
+    resultsContent.innerHTML = `
+      <table class="w-full border border-slate-200 rounded-lg overflow-hidden text-sm">
+        <thead class="bg-slate-100 text-slate-600 uppercase text-xs">
+          <tr><th class="py-2 px-4 text-left">Party</th><th class="py-2 px-4 text-right">Score</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+        <tfoot class="bg-emerald-50 font-bold text-emerald-900">
+          <tr><td class="py-2 px-4">Total Votes</td><td class="py-2 px-4 text-right font-mono">${data.total.toLocaleString()}</td></tr>
+        </tfoot>
+      </table>`;
+  });
+</script>
+{% endblock %}

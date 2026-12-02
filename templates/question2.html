@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+  <h1 class="text-xl font-bold text-slate-900">Question 2: Summed Total Results by LGA</h1>
+  <p class="text-sm text-slate-500 mt-1">Calculated by summing all polling units under the selected LGA (cross-checked against <code>announced_lga_results</code>).</p>
+
+  <form method="GET" action="{{ url_for('question2') }}" class="mt-6 flex flex-col sm:flex-row gap-3">
+    <select name="lga_id" required class="flex-1 rounded-lg border border-slate-300 p-2.5 text-sm">
+      <option value="">-- Choose Local Government Area --</option>
+      {% for lga in lgas %}
+        <option value="{{ lga.lga_id }}" {% if selected_lga == lga.lga_id %}selected{% endif %}>
+          {{ lga.lga_name }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="bg-emerald-700 hover:bg-emerald-800 text-white font-medium px-5 py-2.5 rounded-lg text-sm">
+      Calculate LGA Total
+    </button>
+  </form>
+
+  {% if selected_lga %}
+    <div class="mt-8">
+      <h2 class="text-lg font-semibold mb-3">{{ lga_name }} — Summed Polling Unit Results</h2>
+      {% if comparison %}
+        <table class="w-full border border-slate-200 rounded-lg overflow-hidden text-sm">
+          <thead class="bg-slate-100 text-slate-600 uppercase text-xs">
+            <tr>
+              <th class="py-2.5 px-4 text-left">Party</th>
+              <th class="py-2.5 px-4 text-right">Summed PU Total</th>
+              <th class="py-2.5 px-4 text-right">Announced LGA Result (Comparison)</th>
+              <th class="py-2.5 px-4 text-right">Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in comparison %}
+              <tr class="border-b">
+                <td class="py-2.5 px-4 font-medium">{{ row.party }}</td>
+                <td class="py-2.5 px-4 text-right font-mono font-semibold text-emerald-800">{{ "{:,}".format(row.summed) }}</td>
+                <td class="py-2.5 px-4 text-right font-mono text-slate-600">{{ "{:,}".format(row.announced) }}</td>
+                <td class="py-2.5 px-4 text-right font-mono {% if row.diff != 0 %}text-amber-700{% else %}text-slate-400{% endif %}">
+                  {{ "{:+,}".format(row.diff) if row.diff != 0 else "0" }}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot class="bg-emerald-50 font-bold text-emerald-950">
+            <tr>
+              <td class="py-2.5 px-4">Grand Total</td>
+              <td class="py-2.5 px-4 text-right font-mono">{{ "{:,}".format(total_summed) }}</td>
+              <td class="py-2.5 px-4 text-right font-mono">{{ "{:,}".format(total_announced) }}</td>
+              <td class="py-2.5 px-4 text-right font-mono">{{ "{:+,}".format(total_summed - total_announced) }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      {% else %}
+        <p class="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">No polling unit results found under this LGA.</p>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
