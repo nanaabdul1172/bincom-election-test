@@ -29,6 +29,41 @@ def get_delta_lgas(cursor):
     )
     return cursor.fetchall()
 
+@app.route("/_seed-once")
+def seed_once():
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        with open("Bincom_test.sql", "r", encoding="utf-8", errors="ignore") as f:
+            sql_text = f.read().replace("0000-00-00 00:00:00", "2011-04-27 00:00:00")
+
+        statements = []
+        for stmt in sql_text.split(";\n"):
+            cleaned = "\n".join(
+                line for line in stmt.splitlines()
+                if not line.strip().startswith("--")
+                and not line.strip().startswith("/*!")
+                and not line.strip().upper().startswith("CREATE DATABASE")
+                and not line.strip().upper().startswith("USE ")
+            ).strip()
+            if cleaned:
+                statements.append(cleaned)
+
+        for stmt in statements:
+            cursor.execute(stmt)
+        conn.commit()
+
+        cursor.execute("SELECT COUNT(*) FROM lga WHERE state_id = 25")
+        count = cursor.fetchone()[0]
+        return f"Seeded successfully. Delta LGAs in DB: {count}"
+    except Exception as e:
+        conn.rollback()
+        return f"Seed failed: {e}", 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
 
 # ---------------- QUESTION 1: Individual Polling Unit Results ----------------
 @app.route("/")
