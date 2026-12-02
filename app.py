@@ -8,13 +8,19 @@ app.secret_key = os.getenv("SECRET_KEY", "bincom-election-secret-2026")
 
 
 def get_db():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "127.0.0.1"),
-        port=int(os.getenv("DB_PORT", 3306)),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", ""),
-        database=os.getenv("DB_NAME", "bincom_test"),
-    )
+    ssl_ca = os.getenv("DB_SSL_CA")
+    connect_kwargs = {
+        "host": os.getenv("DB_HOST", "127.0.0.1"),
+        "port": int(os.getenv("DB_PORT", 3306)),
+        "user": os.getenv("DB_USER", "root"),
+        "password": os.getenv("DB_PASSWORD", ""),
+        "database": os.getenv("DB_NAME", "bincom_test"),
+        "ssl_disabled": False,
+    }
+    if ssl_ca:
+        connect_kwargs["ssl_ca"] = ssl_ca
+    return mysql.connector.connect(**connect_kwargs)
+
 
 
 def get_delta_lgas(cursor):
