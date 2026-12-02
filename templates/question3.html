@@ -1,119 +1,86 @@
 {% extends "base.html" %}
+
+{% block title %}Question 3 — Store New Polling Unit Results{% endblock %}
+
 {% block content %}
-PARTIES = ["PDP", "DPP", "ACN", "PPA", "CDC", "JP", "ANPP", "LABOUR", "CPP"]
+<h2>Question 3: Store Results for a New Polling Unit</h2>
+<p>Add a new polling unit and record party scores into <code>announced_pu_results</code>.</p>
 
+{% if error %}
+  <p style="color: #b91c1c; font-weight: bold;">{{ error }}</p>
+{% endif %}
 
-@app.route("/question3", methods=["GET", "POST"])
-def question3():
-    conn = None
-    cursor = None
-    lgas = []
-    wards = []
-    message = None
-    error = None
+{% if message %}
+  <p style="color: #15803d; font-weight: bold;">{{ message }}</p>
+{% endif %}
 
-    try:
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-        lgas = get_delta_lgas(cursor)
+<form method="POST" action="/question3">
+  <div style="margin-bottom: 1rem;">
+    <label for="lga_id">Local Government Area:</label><br />
+    <select id="lga_id" name="lga_id" required>
+      <option value="">-- Choose Local Government Area --</option>
+      {% for lga in lgas %}
+        <option value="{{ lga.lga_id }}">{{ lga.lga_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
 
-        cursor.execute(
-            """
-            SELECT ward_id, ward_name, lga_id
-            FROM ward
-            ORDER BY ward_name ASC
-            """
-        )
-        wards = cursor.fetchall()
+  <div style="margin-bottom: 1rem;">
+    <label for="ward_id">Ward:</label><br />
+    <select id="ward_id" name="ward_id" required>
+      <option value="">-- Choose Ward --</option>
+      {% for ward in wards %}
+        <option value="{{ ward.ward_id }}" data-lga-id="{{ ward.lga_id }}">
+          {{ ward.ward_name }}
+        </option>
+      {% endfor %}
+    </select>
+  </div>
 
-        if request.method == "POST":
-            lga_id = request.form.get("lga_id", type=int)
-            ward_id = request.form.get("ward_id", type=int)
-            polling_unit_name = (request.form.get("polling_unit_name") or "").strip()
-            polling_unit_number = (request.form.get("polling_unit_number") or "").strip()
-            entered_by_user = (request.form.get("entered_by_user") or "admin").strip()
-            user_ip = request.remote_addr or "127.0.0.1"
+  <div style="margin-bottom: 1rem;">
+    <label for="polling_unit_name">New Polling Unit Name:</label><br />
+    <input type="text" id="polling_unit_name" name="polling_unit_name" required />
+  </div>
 
-            if not lga_id or not ward_id or not polling_unit_name:
-                error = "Please select an LGA, a ward, and enter a polling unit name."
-            else:
-                cursor.execute("SELECT COALESCE(MAX(uniqueid), 0) + 1 AS next_id FROM polling_unit")
-                next_pu_id = int(cursor.fetchone()["next_id"])
+  <div style="margin-bottom: 1rem;">
+    <label for="polling_unit_number">Polling Unit Number (optional):</label><br />
+    <input type="text" id="polling_unit_number" name="polling_unit_number" />
+  </div>
 
-                cursor.execute(
-                    """
-                    INSERT INTO polling_unit (
-                        uniqueid,
-                        polling_unit_id,
-                        ward_id,
-                        lga_id,
-                        polling_unit_number,
-                        polling_unit_name,
-                        entered_by_user,
-                        date_entered,
-                        user_ip_address
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), %s)
-                    """,
-                    (
-                        next_pu_id,
-                        str(next_pu_id),
-                        ward_id,
-                        lga_id,
-                        polling_unit_number or str(next_pu_id),
-                        polling_unit_name,
-                        entered_by_user or "admin",
-                        user_ip,
-                    ),
-                )
+  <div style="margin-bottom: 1rem;">
+    <label for="entered_by_user">Entered By:</label><br />
+    <input type="text" id="entered_by_user" name="entered_by_user" value="admin" />
+  </div>
 
-                inserted_scores = 0
-                for party in PARTIES:
-                    raw_score = (request.form.get(f"score_{party}") or "").strip()
-                    if raw_score != "":
-                        score = int(raw_score)
-                        cursor.execute(
-                            """
-                            INSERT INTO announced_pu_results (
-                                polling_unit_uniqueid,
-                                party_abbreviation,
-                                party_score,
-                                entered_by_user,
-                                date_entered,
-                                user_ip_address
-                            )
-                            VALUES (%s, %s, %s, %s, NOW(), %s)
-                            """,
-                            (
-                                str(next_pu_id),
-                                party,
-                                score,
-                                entered_by_user or "admin",
-                                user_ip,
-                            ),
-                        )
-                        inserted_scores += 1
+  <h3>Party Scores</h3>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 0.75rem; max-width: 540px; margin-bottom: 1.25rem;">
+    {% for party in parties %}
+      <div>
+        <label for="score_{{ party }}">{{ party }}:</label><br />
+        <input type="number" id="score_{{ party }}" name="score_{{ party }}" min="0" step="1" />
+      </div>
+    {% endfor %}
+  </div>
 
-                conn.commit()
-                message = (
-                    f"Saved new polling unit '{polling_unit_name}' (ID: {next_pu_id}) "
-                    f"with {inserted_scores} party score(s)."
-                )
-    except Exception as exc:
-        if conn:
-            conn.rollback()
-        error = f"Could not process Question 3: {exc}"
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
+  <button type="submit">Save Polling Unit &amp; Results</button>
+</form>
 
-    return render_template(
-        "question3.html",
-        lgas=lgas,
-        wards=wards,
-        parties=PARTIES,
-        message=message,
-        error=error,
-    )
+<script>
+  const lgaSelect = document.getElementById("lga_id");
+  const wardSelect = document.getElementById("ward_id");
+  const allWardOptions = Array.from(wardSelect.querySelectorAll("option[data-lga-id]"));
+
+  function filterWards() {
+    const selectedLga = lgaSelect.value;
+    wardSelect.value = "";
+    allWardOptions.forEach((opt) => {
+      const matches = !selectedLga || opt.dataset.lgaId === selectedLga;
+      opt.hidden = !matches;
+      opt.disabled = !matches;
+    });
+  }
+
+  lgaSelect.addEventListener("change", filterWards);
+  filterWards();
+</script>
+{% endblock %}
