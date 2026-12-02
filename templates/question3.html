@@ -1,87 +1,119 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-  <h1 class="text-xl font-bold text-slate-900">Question 3: Store Results for a New Polling Unit</h1>
-  <p class="text-sm text-slate-500 mt-1">Create a new polling unit and enter election scores for all political parties.</p>
+PARTIES = ["PDP", "DPP", "ACN", "PPA", "CDC", "JP", "ANPP", "LABOUR", "CPP"]
 
-  <form method="POST" action="{{ url_for('question3') }}" class="mt-6 space-y-6">
-    <!-- Chained Location Selectors -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-sm font-medium text-slate-700 mb-1">Local Government (LGA) *</label>
-        <select id="q3Lga" name="lga_id" required class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">
-          <option value="">-- Select LGA --</option>
-          {% for lga in lgas %}
-            <option value="{{ lga.lga_id }}">{{ lga.lga_name }}</option>
-          {% endfor %}
-        </select>
-      </div>
 
-      <div>
-        <label class="block text-sm font-medium text-slate-700 mb-1">Ward *</label>
-        <select id="q3Ward" name="ward_id" required disabled class="w-full rounded-lg border border-slate-300 p-2.5 text-sm bg-slate-100">
-          <option value="">-- Select Ward --</option>
-        </select>
-      </div>
-    </div>
+@app.route("/question3", methods=["GET", "POST"])
+def question3():
+    conn = None
+    cursor = None
+    lgas = []
+    wards = []
+    message = None
+    error = None
 
-    <!-- New Polling Unit Details -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div>
-        <label class="block text-sm font-medium text-slate-700 mb-1">Polling Unit Number *</label>
-        <input type="text" name="polling_unit_number" required placeholder="e.g. DT1205009" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" />
-      </div>
+    try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        lgas = get_delta_lgas(cursor)
 
-      <div>
-        <label class="block text-sm font-medium text-slate-700 mb-1">Polling Unit Name *</label>
-        <input type="text" name="polling_unit_name" required placeholder="e.g. Community Primary School" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" />
-      </div>
+        cursor.execute(
+            """
+            SELECT ward_id, ward_name, lga_id
+            FROM ward
+            ORDER BY ward_name ASC
+            """
+        )
+        wards = cursor.fetchall()
 
-      <div>
-        <label class="block text-sm font-medium text-slate-700 mb-1">Entered By *</label>
-        <input type="text" name="entered_by_user" required value="Presiding Officer" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" />
-      </div>
-    </div>
+        if request.method == "POST":
+            lga_id = request.form.get("lga_id", type=int)
+            ward_id = request.form.get("ward_id", type=int)
+            polling_unit_name = (request.form.get("polling_unit_name") or "").strip()
+            polling_unit_number = (request.form.get("polling_unit_number") or "").strip()
+            entered_by_user = (request.form.get("entered_by_user") or "admin").strip()
+            user_ip = request.remote_addr or "127.0.0.1"
 
-    <div>
-      <label class="block text-sm font-medium text-slate-700 mb-1">Description (Optional)</label>
-      <input type="text" name="polling_unit_description" placeholder="Brief location note" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" />
-    </div>
+            if not lga_id or not ward_id or not polling_unit_name:
+                error = "Please select an LGA, a ward, and enter a polling unit name."
+            else:
+                cursor.execute("SELECT COALESCE(MAX(uniqueid), 0) + 1 AS next_id FROM polling_unit")
+                next_pu_id = int(cursor.fetchone()["next_id"])
 
-    <!-- Scores for ALL Parties -->
-    <div>
-      <h2 class="text-base font-semibold text-slate-800 mb-3">Party Scores</h2>
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
-        {% for party in parties %}
-          <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
-            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">{{ party }}</label>
-            <input type="number" name="score_{{ party }}" min="0" value="0" required class="w-full rounded border border-slate-300 p-2 text-sm bg-white font-mono" />
-          </div>
-        {% endfor %}
-      </div>
-    </div>
+                cursor.execute(
+                    """
+                    INSERT INTO polling_unit (
+                        uniqueid,
+                        polling_unit_id,
+                        ward_id,
+                        lga_id,
+                        polling_unit_number,
+                        polling_unit_name,
+                        entered_by_user,
+                        date_entered,
+                        user_ip_address
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), %s)
+                    """,
+                    (
+                        next_pu_id,
+                        str(next_pu_id),
+                        ward_id,
+                        lga_id,
+                        polling_unit_number or str(next_pu_id),
+                        polling_unit_name,
+                        entered_by_user or "admin",
+                        user_ip,
+                    ),
+                )
 
-    <button type="submit" class="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-6 py-2.5 rounded-lg text-sm">
-      Save Polling Unit & All Party Results
-    </button>
-  </form>
-</div>
+                inserted_scores = 0
+                for party in PARTIES:
+                    raw_score = (request.form.get(f"score_{party}") or "").strip()
+                    if raw_score != "":
+                        score = int(raw_score)
+                        cursor.execute(
+                            """
+                            INSERT INTO announced_pu_results (
+                                polling_unit_uniqueid,
+                                party_abbreviation,
+                                party_score,
+                                entered_by_user,
+                                date_entered,
+                                user_ip_address
+                            )
+                            VALUES (%s, %s, %s, %s, NOW(), %s)
+                            """,
+                            (
+                                str(next_pu_id),
+                                party,
+                                score,
+                                entered_by_user or "admin",
+                                user_ip,
+                            ),
+                        )
+                        inserted_scores += 1
 
-<script>
-  const q3Lga = document.getElementById("q3Lga");
-  const q3Ward = document.getElementById("q3Ward");
+                conn.commit()
+                message = (
+                    f"Saved new polling unit '{polling_unit_name}' (ID: {next_pu_id}) "
+                    f"with {inserted_scores} party score(s)."
+                )
+    except Exception as exc:
+        if conn:
+            conn.rollback()
+        error = f"Could not process Question 3: {exc}"
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
-  q3Lga.addEventListener("change", async () => {
-    q3Ward.innerHTML = '<option value="">-- Select Ward --</option>';
-    q3Ward.disabled = true;
-    q3Ward.classList.add("bg-slate-100");
-
-    if (!q3Lga.value) return;
-    const res = await fetch(`/api/wards?lga_id=${q3Lga.value}`);
-    const wards = await res.json();
-    wards.forEach(w => q3Ward.add(new Option(w.ward_name, w.ward_id)));
-    q3Ward.disabled = false;
-    q3Ward.classList.remove("bg-slate-100");
-  });
-</script>
-{% endblock %}
+    return render_template(
+        "question3.html",
+        lgas=lgas,
+        wards=wards,
+        parties=PARTIES,
+        message=message,
+        error=error,
+    )
